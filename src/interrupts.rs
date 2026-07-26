@@ -33,3 +33,17 @@ pub fn vector_for(bit: u8) -> u16 {
         _ => 0x00,
     }
 }
+
+/// Inverse of [`vector_for`]: map a handler vector address back to its
+/// IF/IE bit index (0..=4). Used by the CPU to clear the serviced bit in
+/// `Bus::if_reg` after dispatching to the vector.
+pub fn bit_for_vector(vec: u16) -> u8 {
+    match vec {
+        VEC_VBLANK => VBLANK,
+        VEC_LCD => LCD,
+        VEC_TIMER => TIMER,
+        VEC_SERIAL => SERIAL,
+        VEC_JOYPAD => JOYPAD,
+        _ => 0,
+    }
+}
