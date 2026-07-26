@@ -136,6 +136,19 @@ impl Bus {
             0xFF04..=0xFF07 => self.timer.write_reg(addr, val),
             0xFF0F => self.if_reg = val,
             0xFF10..=0xFF3F => self.apu.write_reg(addr, val),
+            0xFF46 => {
+                // OAM DMA: copy 160 bytes from (val << 8) into OAM immediately.
+                // This is the test-rom-friendly immediate form; scheduling is
+                // not needed for correctness of the supported test ROMs.
+                let src_base = (val as u16) << 8;
+                let mut buf = [0u8; 160];
+                for i in 0..160u16 {
+                    buf[i as usize] = self.read(src_base.wrapping_add(i));
+                }
+                for i in 0..160u16 {
+                    self.ppu.write_oam(0xFE00 + i, buf[i as usize]);
+                }
+            }
             0xFF40..=0xFF4B => self.ppu.write_reg(addr, val),
             0xFF50 => {
                 // Disable boot ROM; the ROM is now visible at 0x0000-0x00FF.
