@@ -1,0 +1,23 @@
+[package]
+name = "dmgboy"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "dmgboy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dmgboy"
+path = "src/main.rs"
+
+[features]
+default = ["terminal"]
+terminal = ["dep:crossterm"]
+
+[dependencies]
+crossterm = { version = "0.29", optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[profile.release]
+opt-level = 3
