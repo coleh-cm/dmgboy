@@ -2,17 +2,27 @@
 //! or fall back to headless mode.
 //!
 //! Usage:
-//!     dmgboy <rom file or URL> [--headless] [--frames N] [--boot-bios <path>] [--scale <n>]
+//!     dmgboy <rom file or URL> [OPTIONS]
+//!
+//! Options:
+//!     --headless              Run without a terminal renderer; print serial output.
+//!     --frames <N>            Headless: stop after N frames (default 200000).
+//!     --boot-bios <path>      Use the given 256-byte DMG BIOS instead of skip-boot.
+//!     --save-dir <dir>        Directory for battery-RAM save files (<dir>/<title>.sav).
+//!     --scale <n>            (reserved) terminal render scaling factor.
+//!     --help, -h              Show this message and exit.
 //!
 //! Controls (terminal mode):
-//!     Arrow keys = D-Pad   Z = A   X = B   Enter = Start   Shift = Select
+//!     Arrow keys = D-Pad   Z = A   X = B   Enter = Start   Backspace = Select
 //!     Q / Esc = quit
 
 use std::env;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[cfg(feature = "terminal")]
 use dmgboy::renderer::terminal::TerminalRenderer;
+#[cfg(feature = "terminal")]
 use dmgboy::renderer::Renderer;
 use dmgboy::{fetch_rom, run_headless, BootConfig, Gameboy};
 
@@ -26,12 +36,17 @@ fn print_help() {
     println!("    --headless              Run without a terminal renderer; print serial output.");
     println!("    --frames <N>            Headless: stop after N frames (default 200000).");
     println!("    --boot-bios <path>      Use the given 256-byte DMG BIOS instead of skip-boot.");
+    println!("    --save-dir <dir>        Directory for battery-RAM save files.");
     println!("    --scale <n>            (reserved) terminal render scaling factor.");
     println!("    --help, -h              Show this message and exit.");
     println!();
     println!("CONTROLS (terminal):");
     println!("    Arrow keys = D-Pad   Z = A   X = B   Enter = Start");
-    println!("    Shift = Select       Q / Esc = quit");
+    println!("    Backspace = Select   Q / Esc = quit");
+    println!();
+    println!("RENDERER:");
+    println!("    Half-block 24-bit color (crossterm). 160x144 framebuffer packed to");
+    println!("    80x72 terminal cells (two framebuffer rows per terminal row).");
 }
 
 struct Args {
@@ -39,6 +54,7 @@ struct Args {
     headless: bool,
     frames: usize,
     boot_bios: Option<String>,
+    save_dir: Option<String>,
     #[allow(dead_code)]
     scale: Option<String>,
 }
@@ -48,6 +64,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut headless = false;
     let mut frames: usize = 200_000;
     let mut boot_bios: Option<String> = None;
+    let mut save_dir: Option<String> = None;
     let mut scale: Option<String> = None;
 
     let mut i = 0;
@@ -71,6 +88,11 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 let v = argv.get(i).ok_or("--boot-bios requires a path")?;
                 boot_bios = Some(v.clone());
             }
+            "--save-dir" => {
+                i += 1;
+                let v = argv.get(i).ok_or("--save-dir requires a directory")?;
+                save_dir = Some(v.clone());
+            }
             "--scale" => {
                 i += 1;
                 let v = argv.get(i).ok_or("--scale requires a value")?;
@@ -90,6 +112,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         headless,
         frames,
         boot_bios,
+        save_dir,
         scale,
     })
 }
@@ -125,7 +148,8 @@ fn main() -> ExitCode {
     }
 
     let boot = BootConfig::from_args(args.boot_bios.as_deref());
-    let mut gb = match Gameboy::new(rom_bytes, boot, None) {
+    let save_dir = args.save_dir.as_ref().map(PathBuf::from);
+    let mut gb = match Gameboy::new(rom_bytes, boot, save_dir) {
         Ok(gb) => gb,
         Err(e) => {
             eprintln!("error: {}", e);
@@ -135,6 +159,9 @@ fn main() -> ExitCode {
 
     #[cfg(feature = "terminal")]
     {
+        // TerminalRenderer::new enables raw mode + alternate screen; its Drop
+        // guard restores the terminal even on panic, so we keep it scoped to
+        // this block.
         let mut renderer = match TerminalRenderer::new() {
             Ok(r) => r,
             Err(e) => {
@@ -144,22 +171,27 @@ fn main() -> ExitCode {
         };
         loop {
             gb.frame();
-            renderer.render(&gb.bus.ppu.framebuffer);
+            renderer.render(gb.framebuffer());
             if !renderer.poll(&mut gb.bus.joypad) {
                 break;
             }
+            // Apply the renderer's tracked key state through the Bus so the
+            // joypad interrupt is requested on newly-pressed buttons.
+            gb.bus.set_joypad(renderer.state);
         }
         renderer.finish();
+        return ExitCode::SUCCESS;
     }
 
-    // Without the `terminal` feature there is no interactive renderer, so just
-    // run a fixed number of frames and exit.
+    // Without the `terminal` feature there is no interactive renderer.
     #[cfg(not(feature = "terminal"))]
     {
+        eprintln!("terminal feature disabled; build with --features terminal for the interactive renderer.");
+        eprintln!("Running headless for {} frames...", args.frames);
         for _ in 0..args.frames {
             gb.frame();
         }
+        let _ = gb.bus.serial.take_output();
+        return ExitCode::SUCCESS;
     }
-
-    ExitCode::SUCCESS
 }
